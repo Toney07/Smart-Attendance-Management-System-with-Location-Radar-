@@ -24,7 +24,11 @@ for name in list(logging.Logger.manager.loggerDict):
     if name.startswith("streamlit"):
         logging.getLogger(name).setLevel(logging.ERROR)
 
-import streamlit as st
+try:
+    import streamlit as st
+except ImportError:
+    st = None  # Streamlit not available in production (Railway) — that's fine
+
 import sqlite3
 from components import auth, db, face_engine, geo_utils, liveness, utils
 
