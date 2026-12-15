@@ -87,23 +87,26 @@ def export_to_csv(data, columns=None):
     return output.getvalue().encode('utf-8')
 
 def create_attendance_pdf(header_title, data, columns, filename="attendance"):
-    from fpdf import FPDF   # ✅ force import again
-    pdf = FPDF()
     """
-    Create PDF report for attendance
-    
+    Create PDF report for attendance.
+
     Args:
         header_title: str - Title for the report
         data: list of dicts
         columns: list of column names
         filename: str - Filename without extension
-    
+
     Returns:
         bytes (PDF content)
     """
-    if FPDF is None:
-        raise RuntimeError("PDF generation is not available. Please install the 'fpdf2' package in your environment: pip install fpdf2")
-    pdf = FPDF()
+    try:
+        from fpdf import FPDF as _FPDF
+    except ImportError:
+        raise RuntimeError(
+            "PDF generation is not available. "
+            "Install fpdf2: pip install fpdf2"
+        )
+    pdf = _FPDF()
     pdf.add_page()
     pdf.set_font("Arial", "B", 16)
     # College header
@@ -145,9 +148,7 @@ def create_attendance_pdf(header_title, data, columns, filename="attendance"):
 
 
 def format_datetime(dt):
-
-    
-    """Format datetime to IST string"""
+    """Format datetime to IST string."""
     if isinstance(dt, str):
         return dt
     if dt is None:

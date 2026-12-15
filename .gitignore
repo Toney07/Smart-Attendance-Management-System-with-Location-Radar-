@@ -35,3 +35,10 @@ dist/
 # Environment variables
 .env
 .env.local
+
+# SSL certificates (never commit private keys)
+cert.pem
+key.pem
+*.pem
+*.key
+*.crt

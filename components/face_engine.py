@@ -1,5 +1,4 @@
 import numpy as np
-import streamlit as st
 
 # === CONFIGURATION ===
 # Cosine similarity threshold for face matching (range 0.0-1.0, higher = stricter)
@@ -7,22 +6,50 @@ TOLERANCE = 0.85
 
 # =========================================================================
 # FAST MediaPipe-based face mesh model (cached in RAM after first load)
-# MediaPipe runs in ~10ms on any CPU. dlib ResNet takes 30-120s on Streamlit
-# Cloud's throttled shared CPU. This cache ensures models load only ONCE.
+# Works in both Streamlit and plain Tornado/Python contexts.
 # =========================================================================
 
-@st.cache_resource
+_mp_face_mesh = None
+_mp_face_detection = None
+
 def _load_mediapipe_face_mesh():
-    """Cache MediaPipe FaceMesh solution in RAM (loads once per container)."""
-    import mediapipe as mp  # noqa: PLC0415
-    return mp.solutions.face_mesh
+    """Load and cache MediaPipe FaceMesh solution (compatible with Streamlit & Tornado)."""
+    global _mp_face_mesh
+    if _mp_face_mesh is None:
+        import mediapipe as mp  # noqa: PLC0415
+        _mp_face_mesh = mp.solutions.face_mesh
+    return _mp_face_mesh
 
 
-@st.cache_resource
 def _load_mediapipe_face_detection():
-    """Cache MediaPipe FaceDetection solution in RAM (loads once per container)."""
-    import mediapipe as mp  # noqa: PLC0415
-    return mp.solutions.face_detection
+    """Load and cache MediaPipe FaceDetection solution (compatible with Streamlit & Tornado)."""
+    global _mp_face_detection
+    if _mp_face_detection is None:
+        import mediapipe as mp  # noqa: PLC0415
+        _mp_face_detection = mp.solutions.face_detection
+    return _mp_face_detection
+
+
+# Thread-local diagnostic errors (works in both Streamlit and Tornado contexts)
+_DIAG_ERRORS: list = []
+
+def _set_diag_errors(errors: list):
+    """Store diagnostic errors in a way that works in both Streamlit and Tornado."""
+    global _DIAG_ERRORS
+    _DIAG_ERRORS = errors
+    try:
+        import streamlit as st
+        st.session_state["face_diagnostic_errors"] = errors
+    except Exception:
+        pass  # Not running in a Streamlit context — that's fine
+
+def get_diag_errors() -> list:
+    """Retrieve last diagnostic errors (works in both Streamlit and Tornado)."""
+    try:
+        import streamlit as st
+        return st.session_state.get("face_diagnostic_errors", _DIAG_ERRORS)
+    except Exception:
+        return _DIAG_ERRORS
 
 
 def _encode_with_mediapipe(image_array):
@@ -75,7 +102,7 @@ def extract_face_encoding(image_pil):
         numpy.ndarray or None if no face detected
     """
     errors = []
-    st.session_state["face_diagnostic_errors"] = errors
+    _set_diag_errors(errors)
     try:
         # Force PIL to fully decode the image
         pil_rgb = image_pil.convert("RGB")
