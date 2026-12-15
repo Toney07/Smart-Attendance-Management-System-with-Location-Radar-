@@ -415,8 +415,12 @@ class AuthLoginHandler(BaseAPIHandler):
         token = secrets.token_urlsafe(32)
         SESSIONS[token] = {"user": user, "liveness_challenges": {}}
         save_persisted_session(token, SESSIONS[token])
-        _https = getattr(__builtins__, "_ATTENDANCE_HTTPS", False) if isinstance(__builtins__, dict) else getattr(__import__("builtins"), "_ATTENDANCE_HTTPS", False)
-        self.set_cookie("att_session", token, httponly=True, path="/", samesite="Lax", secure=_https)
+        import builtins as _bi
+        _https = getattr(_bi, "_ATTENDANCE_HTTPS", False)
+        # On Railway, Tornado itself runs HTTP (TLS terminated by proxy),
+        # so we only set secure=True when we have local SSL certs.
+        _local_ssl = bool(os.environ.get("SSL_CERT")) and bool(os.environ.get("SSL_KEY"))
+        self.set_cookie("att_session", token, httponly=True, path="/", samesite="Lax", secure=_local_ssl)
         self.write_json({"success": True, "message": message, "user": user, "token": token})
 
 
@@ -2233,19 +2237,38 @@ if __name__ == "__main__":
     init_radar_table()
     load_persisted_sessions()
     db.expire_old_sessions()
+
     port = int(os.environ.get("PORT", "8502"))
-    app = make_app()
-    ssl_cert = os.environ.get("SSL_CERT")
-    ssl_key = os.environ.get("SSL_KEY")
-    IS_HTTPS = bool(ssl_cert and ssl_key and os.path.exists(ssl_cert) and os.path.exists(ssl_key))
-    # Store HTTPS flag globally so cookie handler can use it
+
+    # On Railway, the app is served over HTTPS via their proxy.
+    # RAILWAY_PUBLIC_DOMAIN is set automatically by Railway.
+    # For local dev with SSL certs, SSL_CERT / SSL_KEY env vars are used.
+    railway_domain = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "")
+    ssl_cert = os.environ.get("SSL_CERT", "")
+    ssl_key  = os.environ.get("SSL_KEY", "")
+
+    # Mark as HTTPS if running on Railway (reverse proxy handles TLS)
+    # or if local SSL certs are provided.
+    IS_HTTPS = bool(railway_domain) or bool(
+        ssl_cert and ssl_key and os.path.exists(ssl_cert) and os.path.exists(ssl_key)
+    )
+
     import builtins
     builtins._ATTENDANCE_HTTPS = IS_HTTPS
-    if IS_HTTPS:
-        app.listen(port, ssl_options={"certfile": ssl_cert, "keyfile": ssl_key})
-        print(f"Attendance Management System UI running at https://localhost:{port}")
+
+    app = make_app()
+
+    if ssl_cert and ssl_key and os.path.exists(ssl_cert) and os.path.exists(ssl_key):
+        # Local HTTPS with self-signed cert
+        app.listen(port, address="0.0.0.0", ssl_options={"certfile": ssl_cert, "keyfile": ssl_key})
+        print(f"Attendance System running at https://localhost:{port}")
     else:
-        app.listen(port)
-        print(f"Attendance Management System UI running at http://localhost:{port}")
+        # Railway / plain HTTP (Railway's proxy handles HTTPS termination)
+        app.listen(port, address="0.0.0.0")
+        if railway_domain:
+            print(f"Attendance System running at https://{railway_domain}")
+        else:
+            print(f"Attendance System running at http://localhost:{port}")
+
     tornado.ioloop.IOLoop.current().start()
 

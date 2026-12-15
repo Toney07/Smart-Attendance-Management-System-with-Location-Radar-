@@ -1,16 +1,23 @@
-streamlit
-supabase
-postgrest
-python-dotenv
-pandas
-pytz
-fpdf2
-plotly
-pillow
-numpy<2.0.0
-opencv-python-headless<4.9
-mediapipe==0.10.14
-dlib-bin
-face_recognition @ git+https://github.com/thetoby9944/face_recognition.git
+# Core server
+tornado==6.4.1
 
-# FORCE REBUILD: v2.0.4 - Bust cache to fetch latest code from github
+# Database & cloud
+supabase==2.3.4
+python-dotenv==1.0.1
+
+# Data & export
+pandas==2.2.2
+numpy==1.26.4
+fpdf2==2.7.9
+plotly==5.22.0
+pytz==2024.1
+
+# Image processing
+Pillow==10.3.0
+opencv-python-headless==4.9.0.80
+
+# AI / Face recognition (MediaPipe only — dlib removed)
+mediapipe==0.10.14
+
+# Auth & utils
+bcrypt==4.1.3
