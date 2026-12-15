@@ -1,0 +1,6 @@
+﻿[phases.setup]
+nixPkgs = ["python311", "gcc", "libGL", "glib"]
+
+[start]
+cmd = "python server.py"
+
