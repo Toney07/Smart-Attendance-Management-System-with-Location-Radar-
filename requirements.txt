@@ -6,17 +6,17 @@ supabase==2.3.4
 python-dotenv==1.0.1
 
 # Data & export
-pandas==2.2.2
-numpy==1.26.4
+pandas==2.2.3
+numpy==2.1.3
 fpdf2==2.7.9
 plotly==5.22.0
 pytz==2024.1
 
 # Image processing
-Pillow==10.3.0
-opencv-python-headless==4.9.0.80
+Pillow==11.0.0
+opencv-python-headless==4.10.0.84
 
-# AI / Face recognition (MediaPipe only — dlib removed)
+# AI / Face recognition
 mediapipe==0.10.14
 
 # Auth & utils
