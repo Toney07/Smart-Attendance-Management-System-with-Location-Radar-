@@ -1,6 +1,7 @@
 FROM python:3.11-slim
 
 # System dependencies for MediaPipe and OpenCV
+# cache-bust: v2
 RUN apt-get update && apt-get install -y \
     libgl1 \
     libglib2.0-0 \
@@ -20,7 +21,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # Copy rest of the app
 COPY . .
 
-# Railway sets PORT automatically
+# Railway injects PORT at runtime — do not hardcode it
 ENV PORT=8080
 
 EXPOSE 8080
