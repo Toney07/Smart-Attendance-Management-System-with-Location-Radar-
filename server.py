@@ -1255,40 +1255,54 @@ class TeacherDefaultersHandler(BaseAPIHandler):
             return
         threshold = float(self.get_argument("threshold", "75"))
         teacher_db_id = int(sess["user"]["teacher_db_id"])
-        with sqlite3.connect(db.DB_PATH) as conn:
-            conn.row_factory = sqlite3.Row
-            rows = conn.execute(
-                """
-                SELECT st.roll_number, st.name, st.course, st.year, st.division,
-                       COUNT(DISTINCT ses.id) AS total_sessions,
-                       COUNT(DISTINCT att.id) AS attended_sessions
-                FROM students st
-                JOIN sessions ses
-                  ON st.course = ses.course AND st.year = ses.year AND st.division = ses.division
-                LEFT JOIN attendance att
-                  ON att.session_id = ses.id AND att.student_id = st.id
-                WHERE ses.teacher_id = ? AND st.is_active = 1
-                GROUP BY st.id
-                ORDER BY st.roll_number ASC
-                """,
-                (teacher_db_id,),
-            ).fetchall()
         items = []
-        for r in rows:
-            tot = r["total_sessions"] or 0
-            att = r["attended_sessions"] or 0
-            pct = round((att / tot) * 100, 1) if tot > 0 else 0.0
-            items.append({
-                "roll_number": r["roll_number"],
-                "name": r["name"],
-                "course": r["course"],
-                "year": r["year"],
-                "division": r["division"],
-                "total_sessions": tot,
-                "attended_sessions": att,
-                "percentage": pct,
-                "is_defaulter": tot > 0 and pct < threshold,
-            })
+        if db.is_supabase():
+            try:
+                from collections import defaultdict
+                ses_res = db._supabase.table("sessions").select("id,course,year,division").eq("teacher_id", teacher_db_id).execute()
+                teacher_sessions = ses_res.data or []
+                if teacher_sessions:
+                    att_res = db._supabase.table("attendance").select("session_id,student_id").execute()
+                    all_att = att_res.data or []
+                    att_by_student = defaultdict(set)
+                    for a in all_att:
+                        att_by_student[a["student_id"]].add(a["session_id"])
+                    stu_res = db._supabase.table("students").select("id,roll_number,name,course,year,division").eq("is_active", True).execute()
+                    for s in (stu_res.data or []):
+                        matching = [se["id"] for se in teacher_sessions if se["course"] == s["course"] and se["year"] == s["year"] and se["division"] == s["division"]]
+                        tot = len(matching)
+                        att = len(att_by_student[s["id"]] & set(matching))
+                        pct = round((att / tot) * 100, 1) if tot > 0 else 0.0
+                        items.append({"roll_number": s["roll_number"], "name": s["name"], "course": s["course"], "year": s["year"], "division": s["division"], "total_sessions": tot, "attended_sessions": att, "percentage": pct, "is_defaulter": tot > 0 and pct < threshold})
+            except Exception:
+                items = []
+        else:
+            try:
+                with sqlite3.connect(db.DB_PATH) as conn:
+                    conn.row_factory = sqlite3.Row
+                    rows = conn.execute(
+                        """
+                        SELECT st.roll_number, st.name, st.course, st.year, st.division,
+                               COUNT(DISTINCT ses.id) AS total_sessions,
+                               COUNT(DISTINCT att.id) AS attended_sessions
+                        FROM students st
+                        JOIN sessions ses
+                          ON st.course = ses.course AND st.year = ses.year AND st.division = ses.division
+                        LEFT JOIN attendance att
+                          ON att.session_id = ses.id AND att.student_id = st.id
+                        WHERE ses.teacher_id = ? AND st.is_active = 1
+                        GROUP BY st.id
+                        ORDER BY st.roll_number ASC
+                        """,
+                        (teacher_db_id,),
+                    ).fetchall()
+                for r in rows:
+                    tot = r["total_sessions"] or 0
+                    att = r["attended_sessions"] or 0
+                    pct = round((att / tot) * 100, 1) if tot > 0 else 0.0
+                    items.append({"roll_number": r["roll_number"], "name": r["name"], "course": r["course"], "year": r["year"], "division": r["division"], "total_sessions": tot, "attended_sessions": att, "percentage": pct, "is_defaulter": tot > 0 and pct < threshold})
+            except Exception:
+                items = []
         self.write_json({"threshold": threshold, "students": items})
 
 
@@ -1769,39 +1783,52 @@ class AdminAnalyticsHandler(BaseAPIHandler):
         students = [sanitize_student(s) for s in (db.get_all_students() or [])]
         teacher_stats = db.get_teacher_session_stats() or []
         daily_trend = db.get_daily_attendance_trend(days=30) or []
-        with sqlite3.connect(db.DB_PATH) as conn:
-            conn.row_factory = sqlite3.Row
-            rows = conn.execute(
-                """
-                SELECT st.roll_number, st.name, st.course, st.year, st.division,
-                       COUNT(DISTINCT ses.id) AS total_sessions,
-                       COUNT(DISTINCT att.id) AS attended_sessions
-                FROM students st
-                LEFT JOIN sessions ses
-                  ON st.course = ses.course AND st.year = ses.year AND st.division = ses.division
-                LEFT JOIN attendance att
-                  ON att.session_id = ses.id AND att.student_id = st.id
-                WHERE st.is_active = 1
-                GROUP BY st.id
-                ORDER BY st.roll_number ASC
-                """
-            ).fetchall()
+
         student_rates = []
-        for r in rows:
-            tot = r["total_sessions"] or 0
-            att = r["attended_sessions"] or 0
-            pct = round((att / tot) * 100, 1) if tot > 0 else 0.0
-            student_rates.append({
-                "roll_number": r["roll_number"],
-                "name": r["name"],
-                "course": r["course"],
-                "year": r["year"],
-                "division": r["division"],
-                "total_sessions": tot,
-                "attended_sessions": att,
-                "percentage": pct,
-                "is_defaulter": tot > 0 and pct < 75.0,
-            })
+        if db.is_supabase():
+            try:
+                from collections import defaultdict
+                ses_res = db._supabase.table("sessions").select("id,course,year,division").execute()
+                att_res = db._supabase.table("attendance").select("session_id,student_id").execute()
+                all_sessions = ses_res.data or []
+                all_att = att_res.data or []
+                att_by_student = defaultdict(set)
+                for a in all_att:
+                    att_by_student[a["student_id"]].add(a["session_id"])
+                for s in students:
+                    matching = [se["id"] for se in all_sessions if se["course"] == s["course"] and se["year"] == s.get("year","") and se["division"] == s.get("division","")]
+                    tot = len(matching)
+                    att = len(att_by_student[s["id"]] & set(matching))
+                    pct = round((att / tot) * 100, 1) if tot > 0 else 0.0
+                    student_rates.append({"roll_number": s["roll_number"], "name": s["name"], "course": s.get("course",""), "year": s.get("year",""), "division": s.get("division",""), "total_sessions": tot, "attended_sessions": att, "percentage": pct, "is_defaulter": tot > 0 and pct < 75.0})
+            except Exception:
+                student_rates = []
+        else:
+            try:
+                with sqlite3.connect(db.DB_PATH) as conn:
+                    conn.row_factory = sqlite3.Row
+                    rows = conn.execute(
+                        """
+                        SELECT st.roll_number, st.name, st.course, st.year, st.division,
+                               COUNT(DISTINCT ses.id) AS total_sessions,
+                               COUNT(DISTINCT att.id) AS attended_sessions
+                        FROM students st
+                        LEFT JOIN sessions ses
+                          ON st.course = ses.course AND st.year = ses.year AND st.division = ses.division
+                        LEFT JOIN attendance att
+                          ON att.session_id = ses.id AND att.student_id = st.id
+                        WHERE st.is_active = 1
+                        GROUP BY st.id
+                        ORDER BY st.roll_number ASC
+                        """
+                    ).fetchall()
+                for r in rows:
+                    tot = r["total_sessions"] or 0
+                    att = r["attended_sessions"] or 0
+                    pct = round((att / tot) * 100, 1) if tot > 0 else 0.0
+                    student_rates.append({"roll_number": r["roll_number"], "name": r["name"], "course": r["course"], "year": r["year"], "division": r["division"], "total_sessions": tot, "attended_sessions": att, "percentage": pct, "is_defaulter": tot > 0 and pct < 75.0})
+            except Exception:
+                student_rates = []
         self.write_json({
             "students": students,
             "teacher_stats": teacher_stats,
