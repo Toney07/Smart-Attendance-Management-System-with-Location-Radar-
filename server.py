@@ -1290,23 +1290,45 @@ class AdminOverviewHandler(BaseAPIHandler):
                 "attended": summary.get("attended", 0),
                 "total": summary.get("total", 0),
             })
-        with sqlite3.connect(db.DB_PATH) as conn:
-            conn.row_factory = sqlite3.Row
-            active_raw = conn.execute(
-                """
-                SELECT s.id, s.subject, s.course, s.year, s.division, s.session_pin, s.start_time, s.duration_minutes, t.name AS teacher_name
-                FROM sessions s
-                LEFT JOIN teachers t ON t.id = s.teacher_id
-                WHERE s.status = 'active'
-                ORDER BY s.id DESC
-                """
-            ).fetchall()
-            pending_leaves = conn.execute("SELECT COUNT(*) FROM leave_requests WHERE status = 'Pending'").fetchone()[0]
-        active_list = []
-        for a in active_raw:
-            item = dict(a)
-            item["radar"] = get_session_radar(a["id"])
-            active_list.append(item)
+        if db.is_supabase():
+            try:
+                active_res = db._supabase.table("sessions").select("*, teachers(name)").eq("status", "active").order("id", desc=True).execute()
+                active_raw_list = active_res.data or []
+                active_list = []
+                for a in active_raw_list:
+                    item = dict(a)
+                    item["teacher_name"] = (a.get("teachers") or {}).get("name", "")
+                    item.pop("teachers", None)
+                    item["radar"] = get_session_radar(a["id"])
+                    active_list.append(item)
+                # pending leaves via Supabase
+                lr_res = db._supabase.table("leave_requests").select("id").eq("status", "Pending").execute()
+                pending_leaves = len(lr_res.data or [])
+            except Exception as e:
+                active_list = []
+                pending_leaves = 0
+        else:
+            try:
+                with sqlite3.connect(db.DB_PATH) as conn:
+                    conn.row_factory = sqlite3.Row
+                    active_raw = conn.execute(
+                        """
+                        SELECT s.id, s.subject, s.course, s.year, s.division, s.session_pin, s.start_time, s.duration_minutes, t.name AS teacher_name
+                        FROM sessions s
+                        LEFT JOIN teachers t ON t.id = s.teacher_id
+                        WHERE s.status = 'active'
+                        ORDER BY s.id DESC
+                        """
+                    ).fetchall()
+                    pending_leaves = conn.execute("SELECT COUNT(*) FROM leave_requests WHERE status = 'Pending'").fetchone()[0]
+                active_list = []
+                for a in active_raw:
+                    item = dict(a)
+                    item["radar"] = get_session_radar(a["id"])
+                    active_list.append(item)
+            except Exception:
+                active_list = []
+                pending_leaves = 0
         self.write_json({
             "stats": stats,
             "students": students,
