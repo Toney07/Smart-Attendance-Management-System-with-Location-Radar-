@@ -431,61 +431,41 @@ async function handleLogout() {
 // ── Permission Request Helper (mobile-friendly) ────────────────
 
 async function requestPermissions(role) {
-  // Only request relevant permissions per role
   const needsCamera = (role === "student" || role === "teacher");
   const needsGPS    = (role === "student" || role === "teacher");
 
-  const results = { camera: "unknown", gps: "unknown" };
-
+  // Camera: always try getUserMedia directly — most reliable way to trigger
+  // the native permission dialog on iOS Safari and Android Chrome.
+  // navigator.permissions.query({name:"camera"}) is NOT supported on iOS.
   if (needsCamera) {
     try {
-      // Check if already granted first (avoids re-prompting)
-      if (navigator.permissions) {
-        const camPerm = await navigator.permissions.query({ name: "camera" });
-        results.camera = camPerm.state; // 'granted' | 'denied' | 'prompt'
-      }
-      if (results.camera !== "granted") {
-        // Trigger the browser permission dialog by opening stream briefly
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        stream.getTracks().forEach(t => t.stop());
-        results.camera = "granted";
-      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "user" } },
+        audio: false,
+      });
+      // Immediately stop — we only needed the dialog
+      stream.getTracks().forEach(t => t.stop());
     } catch (e) {
-      results.camera = "denied";
-      console.warn("Camera permission:", e.message);
+      if (e.name === "NotAllowedError" || e.name === "PermissionDeniedError") {
+        showToast("Camera permission denied. Please allow camera in browser settings, then reload.", "warning");
+      }
+      // NotFoundError or other = no camera on device, ignore quietly
+      console.warn("Camera permission request:", e.name, e.message);
     }
   }
 
+  // GPS: use getCurrentPosition directly (most compatible)
   if (needsGPS) {
-    try {
-      if (navigator.permissions) {
-        const gpsPerm = await navigator.permissions.query({ name: "geolocation" });
-        results.gps = gpsPerm.state;
-      }
-      if (results.gps !== "granted") {
-        await new Promise((resolve, reject) => {
-          navigator.geolocation.getCurrentPosition(
-            () => { results.gps = "granted"; resolve(); },
-            (err) => { results.gps = "denied"; resolve(); },
-            { timeout: 8000, maximumAge: 60000 }
-          );
-        });
-      }
-    } catch (e) {
-      results.gps = "denied";
-      console.warn("GPS permission:", e.message);
-    }
+    navigator.geolocation.getCurrentPosition(
+      () => {},   // success — permission granted, nothing to do
+      (err) => {
+        if (err.code === 1) { // PERMISSION_DENIED
+          showToast("Location permission denied. GPS radar features will not work.", "warning");
+        }
+      },
+      { timeout: 8000, maximumAge: 60000, enableHighAccuracy: false }
+    );
   }
-
-  // Show a toast only if something was denied
-  if (results.camera === "denied") {
-    showToast("Camera access denied. Face registration and attendance marking require camera.", "warning");
-  }
-  if (results.gps === "denied" && role !== "admin") {
-    showToast("Location access denied. GPS radar features will not work.", "warning");
-  }
-
-  return results;
 }
 
 // ── App Shell & Navigation ─────────────────────────────────────
