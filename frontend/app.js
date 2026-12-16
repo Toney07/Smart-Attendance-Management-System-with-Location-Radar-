@@ -431,41 +431,142 @@ async function handleLogout() {
 // ── Permission Request Helper (mobile-friendly) ────────────────
 
 async function requestPermissions(role) {
-  const needsCamera = (role === "student" || role === "teacher");
-  const needsGPS    = (role === "student" || role === "teacher");
+  // On Android Chrome, getUserMedia must be triggered by a user gesture.
+  // We show a full-screen permission onboarding card right after login.
+  if (role === "admin") return; // admin doesn't need camera or GPS
 
-  // Camera: always try getUserMedia directly — most reliable way to trigger
-  // the native permission dialog on iOS Safari and Android Chrome.
-  // navigator.permissions.query({name:"camera"}) is NOT supported on iOS.
-  if (needsCamera) {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "user" } },
-        audio: false,
-      });
-      // Immediately stop — we only needed the dialog
-      stream.getTracks().forEach(t => t.stop());
-    } catch (e) {
-      if (e.name === "NotAllowedError" || e.name === "PermissionDeniedError") {
-        showToast("Camera permission denied. Please allow camera in browser settings, then reload.", "warning");
-      }
-      // NotFoundError or other = no camera on device, ignore quietly
-      console.warn("Camera permission request:", e.name, e.message);
+  const main = document.getElementById("main-content");
+  if (!main) return;
+
+  // Check which permissions are still needed
+  let cameraGranted = false;
+  let gpsGranted = false;
+
+  // Try to detect already-granted camera (non-blocking)
+  try {
+    if (navigator.permissions) {
+      const cp = await navigator.permissions.query({ name: "camera" }).catch(() => null);
+      if (cp && cp.state === "granted") cameraGranted = true;
     }
+  } catch {}
+
+  // Try to detect already-granted GPS
+  try {
+    if (navigator.permissions) {
+      const gp = await navigator.permissions.query({ name: "geolocation" }).catch(() => null);
+      if (gp && gp.state === "granted") gpsGranted = true;
+    }
+  } catch {}
+
+  // If both already granted, skip the screen
+  if (cameraGranted && gpsGranted) return;
+
+  // Show permission onboarding in main content
+  main.innerHTML = `
+    <div class="card stack-md" style="max-width:480px;margin:2rem auto;text-align:center;">
+      <div style="font-size:3rem;">📱</div>
+      <h2 style="font-size:1.3rem;font-weight:800;color:var(--text-primary);">Enable Permissions</h2>
+      <p style="color:var(--text-secondary);font-size:0.9rem;line-height:1.6;">
+        This app needs <strong>Camera</strong> for face recognition and <strong>Location</strong>
+        for the attendance radar. Tap each button below to allow access.
+      </p>
+
+      <div class="stack-md" style="gap:0.75rem;">
+        ${!cameraGranted ? `
+        <button id="perm-camera-btn" class="btn btn-primary btn-full" style="font-size:1rem;padding:1rem;">
+          📷 Allow Camera Access
+        </button>
+        <div id="perm-camera-status" class="banner info hidden">
+          <span>✅</span><span>Camera access granted!</span>
+        </div>` : `
+        <div class="banner success">
+          <span>✅</span><span>Camera access already granted</span>
+        </div>`}
+
+        ${!gpsGranted ? `
+        <button id="perm-gps-btn" class="btn btn-emerald btn-full" style="font-size:1rem;padding:1rem;">
+          📍 Allow Location Access
+        </button>
+        <div id="perm-gps-status" class="banner info hidden">
+          <span>✅</span><span>Location access granted!</span>
+        </div>` : `
+        <div class="banner success">
+          <span>✅</span><span>Location access already granted</span>
+        </div>`}
+      </div>
+
+      <button id="perm-continue-btn" class="btn btn-ghost btn-full" style="margin-top:0.5rem;">
+        Continue to App →
+      </button>
+      <p style="font-size:0.75rem;color:var(--text-muted);">
+        If a permission was denied, go to your browser's site settings and enable it manually, then reload the page.
+      </p>
+    </div>
+  `;
+
+  // Camera button — user tap triggers the native dialog
+  const camBtn = main.querySelector("#perm-camera-btn");
+  if (camBtn) {
+    camBtn.addEventListener("click", async () => {
+      camBtn.disabled = true;
+      camBtn.textContent = "⏳ Opening camera...";
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "user" } },
+          audio: false,
+        });
+        stream.getTracks().forEach(t => t.stop());
+        camBtn.textContent = "✅ Camera Allowed!";
+        camBtn.style.background = "linear-gradient(135deg,#10b981,#059669)";
+        const st = main.querySelector("#perm-camera-status");
+        if (st) { st.classList.remove("hidden"); st.className = "banner success"; st.innerHTML = "<span>✅</span><span>Camera access granted!</span>"; }
+        cameraGranted = true;
+      } catch (e) {
+        camBtn.disabled = false;
+        if (e.name === "NotAllowedError") {
+          camBtn.textContent = "❌ Denied — Tap to try again";
+          camBtn.style.background = "linear-gradient(135deg,#ef4444,#dc2626)";
+          const st = main.querySelector("#perm-camera-status");
+          if (st) { st.classList.remove("hidden"); st.className = "banner error"; st.innerHTML = "<span>❌</span><span>Camera denied. Go to browser Settings → Site Settings → Camera → Allow.</span>"; }
+        } else {
+          camBtn.textContent = "📷 Allow Camera Access";
+        }
+      }
+    });
   }
 
-  // GPS: use getCurrentPosition directly (most compatible)
-  if (needsGPS) {
-    navigator.geolocation.getCurrentPosition(
-      () => {},   // success — permission granted, nothing to do
-      (err) => {
-        if (err.code === 1) { // PERMISSION_DENIED
-          showToast("Location permission denied. GPS radar features will not work.", "warning");
-        }
-      },
-      { timeout: 8000, maximumAge: 60000, enableHighAccuracy: false }
-    );
+  // GPS button — user tap triggers native dialog
+  const gpsBtn = main.querySelector("#perm-gps-btn");
+  if (gpsBtn) {
+    gpsBtn.addEventListener("click", () => {
+      gpsBtn.disabled = true;
+      gpsBtn.textContent = "⏳ Getting location...";
+      navigator.geolocation.getCurrentPosition(
+        () => {
+          gpsBtn.textContent = "✅ Location Allowed!";
+          gpsBtn.style.background = "linear-gradient(135deg,#10b981,#059669)";
+          const st = main.querySelector("#perm-gps-status");
+          if (st) { st.classList.remove("hidden"); st.className = "banner success"; st.innerHTML = "<span>✅</span><span>Location access granted!</span>"; }
+          gpsGranted = true;
+        },
+        (err) => {
+          gpsBtn.disabled = false;
+          gpsBtn.textContent = "📍 Allow Location Access";
+          if (err.code === 1) {
+            const st = main.querySelector("#perm-gps-status");
+            if (st) { st.classList.remove("hidden"); st.className = "banner error"; st.innerHTML = "<span>❌</span><span>Location denied. Enable in browser site settings.</span>"; }
+          }
+        },
+        { timeout: 10000, enableHighAccuracy: true }
+      );
+    });
   }
+
+  // Continue button — goes to default page
+  main.querySelector("#perm-continue-btn").addEventListener("click", () => {
+    const defaultRoute = role === "teacher" ? "teacher-start" : "student-mark";
+    navigateTo(defaultRoute);
+  });
 }
 
 // ── App Shell & Navigation ─────────────────────────────────────
