@@ -2177,6 +2177,9 @@ class IndexHandler(tornado.web.RequestHandler):
     def get(self):
         self.set_header("Content-Type", "text/html; charset=utf-8")
         self.set_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        # Allow camera and geolocation on mobile browsers
+        self.set_header("Permissions-Policy", "camera=*, geolocation=*, microphone=()")
+        self.set_header("Feature-Policy", "camera *; geolocation *")
         with open(os.path.join(FRONTEND_DIR, "index.html"), "r", encoding="utf-8") as f:
             self.write(f.read())
 

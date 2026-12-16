@@ -404,6 +404,8 @@ async function handleLoginSubmit(e) {
     });
     state.user = res.user;
     showToast(res.message, "success");
+    // Request camera + GPS permissions immediately after login (mobile-friendly)
+    requestPermissions(res.user.role);
     renderAuthOrApp();
   } catch (err) {
     errEl.textContent = `❌ ${err.message}`;
@@ -424,6 +426,66 @@ async function handleLogout() {
   state.activeRoute = null;
   renderAuthOrApp();
   showToast("Signed out", "success");
+}
+
+// ── Permission Request Helper (mobile-friendly) ────────────────
+
+async function requestPermissions(role) {
+  // Only request relevant permissions per role
+  const needsCamera = (role === "student" || role === "teacher");
+  const needsGPS    = (role === "student" || role === "teacher");
+
+  const results = { camera: "unknown", gps: "unknown" };
+
+  if (needsCamera) {
+    try {
+      // Check if already granted first (avoids re-prompting)
+      if (navigator.permissions) {
+        const camPerm = await navigator.permissions.query({ name: "camera" });
+        results.camera = camPerm.state; // 'granted' | 'denied' | 'prompt'
+      }
+      if (results.camera !== "granted") {
+        // Trigger the browser permission dialog by opening stream briefly
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        stream.getTracks().forEach(t => t.stop());
+        results.camera = "granted";
+      }
+    } catch (e) {
+      results.camera = "denied";
+      console.warn("Camera permission:", e.message);
+    }
+  }
+
+  if (needsGPS) {
+    try {
+      if (navigator.permissions) {
+        const gpsPerm = await navigator.permissions.query({ name: "geolocation" });
+        results.gps = gpsPerm.state;
+      }
+      if (results.gps !== "granted") {
+        await new Promise((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(
+            () => { results.gps = "granted"; resolve(); },
+            (err) => { results.gps = "denied"; resolve(); },
+            { timeout: 8000, maximumAge: 60000 }
+          );
+        });
+      }
+    } catch (e) {
+      results.gps = "denied";
+      console.warn("GPS permission:", e.message);
+    }
+  }
+
+  // Show a toast only if something was denied
+  if (results.camera === "denied") {
+    showToast("Camera access denied. Face registration and attendance marking require camera.", "warning");
+  }
+  if (results.gps === "denied" && role !== "admin") {
+    showToast("Location access denied. GPS radar features will not work.", "warning");
+  }
+
+  return results;
 }
 
 // ── App Shell & Navigation ─────────────────────────────────────
@@ -568,14 +630,33 @@ async function mountCameraStudio(container, { actionLabel, onCapture }) {
   });
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: "user" },
-      audio: false,
-    });
+    // Try front camera first (ideal for face recognition on phones)
+    // Falls back to any available camera if "user" facing not available
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 960 }, height: { ideal: 720 }, facingMode: { ideal: "user" } },
+        audio: false,
+      });
+    } catch (frontErr) {
+      // Fallback: try without facingMode constraint (works on some Android devices)
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+    }
     state.activeCameraStream = stream;
     video.srcObject = stream;
   } catch (err) {
-    statusEl.innerHTML = `<div class="banner error"><span>❌</span><span>Camera access denied or unavailable: ${escapeHtml(err.message)}</span></div>`;
+    let errMsg = err.message;
+    if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
+      errMsg = "Camera permission denied. Please allow camera access in your browser settings and reload.";
+    } else if (err.name === "NotFoundError") {
+      errMsg = "No camera found on this device.";
+    } else if (err.name === "NotReadableError") {
+      errMsg = "Camera is in use by another app. Please close other camera apps and try again.";
+    }
+    statusEl.innerHTML = `<div class="banner error"><span>❌</span><span>${escapeHtml(errMsg)}</span></div>`;
     snapBtn.disabled = true;
     autoBtn.disabled = true;
     return;
