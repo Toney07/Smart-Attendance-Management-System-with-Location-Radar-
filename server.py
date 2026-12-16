@@ -843,29 +843,56 @@ class StudentAttendanceHandler(BaseAPIHandler):
         student = db.get_student_by_roll(sess["user"]["id"])
         subject_summary = []
         if student:
-            with sqlite3.connect(db.DB_PATH) as conn:
-                conn.row_factory = sqlite3.Row
-                rows = conn.execute(
-                    """
-                    SELECT ses.subject,
-                           COUNT(DISTINCT ses.id) AS conducted,
-                           COUNT(DISTINCT att.id) AS attended
-                    FROM sessions ses
-                    LEFT JOIN attendance att
-                      ON att.session_id = ses.id AND att.student_id = ?
-                    WHERE ses.course = ? AND ses.year = ? AND ses.division = ?
-                    GROUP BY ses.subject
-                    ORDER BY ses.subject ASC
-                    """,
-                    (student["id"], student["course"], student["year"], student["division"]),
-                ).fetchall()
             import math
-            for r in rows:
-                cond = r["conducted"] or 0
-                att = r["attended"] or 0
-                pct = round((att / cond) * 100, 1) if cond > 0 else 0.0
-                # Need (att + x) / (cond + x) >= 0.75 => x >= 3*cond - 4*att
-                needed = max(0, math.ceil(3 * cond - 4 * att)) if cond > 0 and pct < 75.0 else 0
+            if db.is_supabase():
+                try:
+                    # Get all sessions for this class
+                    ses_res = db._supabase.table("sessions").select("id,subject").eq("course", student["course"]).eq("year", student["year"]).eq("division", student["division"]).execute()
+                    all_sessions = ses_res.data or []
+                    # Get attended sessions for this student
+                    att_res = db._supabase.table("attendance").select("session_id").eq("student_id", student["id"]).execute()
+                    attended_ids = {a["session_id"] for a in (att_res.data or [])}
+                    # Build per-subject summary
+                    from collections import defaultdict
+                    subj_map = defaultdict(lambda: {"conducted": 0, "attended": 0})
+                    for s in all_sessions:
+                        subj_map[s["subject"]]["conducted"] += 1
+                        if s["id"] in attended_ids:
+                            subj_map[s["subject"]]["attended"] += 1
+                    for subj, counts in sorted(subj_map.items()):
+                        cond = counts["conducted"]
+                        att = counts["attended"]
+                        pct = round((att / cond) * 100, 1) if cond > 0 else 0.0
+                        needed = max(0, math.ceil(3 * cond - 4 * att)) if cond > 0 and pct < 75.0 else 0
+                        subject_summary.append({"subject": subj, "conducted": cond, "attended": att, "missed": max(0, cond - att), "percentage": pct, "classes_needed_for_75": needed})
+                except Exception as e:
+                    subject_summary = []
+            else:
+                try:
+                    with sqlite3.connect(db.DB_PATH) as conn:
+                        conn.row_factory = sqlite3.Row
+                        rows = conn.execute(
+                            """
+                            SELECT ses.subject,
+                                   COUNT(DISTINCT ses.id) AS conducted,
+                                   COUNT(DISTINCT att.id) AS attended
+                            FROM sessions ses
+                            LEFT JOIN attendance att
+                              ON att.session_id = ses.id AND att.student_id = ?
+                            WHERE ses.course = ? AND ses.year = ? AND ses.division = ?
+                            GROUP BY ses.subject
+                            ORDER BY ses.subject ASC
+                            """,
+                            (student["id"], student["course"], student["year"], student["division"]),
+                        ).fetchall()
+                    for r in rows:
+                        cond = r["conducted"] or 0
+                        att = r["attended"] or 0
+                        pct = round((att / cond) * 100, 1) if cond > 0 else 0.0
+                        needed = max(0, math.ceil(3 * cond - 4 * att)) if cond > 0 and pct < 75.0 else 0
+                        subject_summary.append({"subject": r["subject"], "conducted": cond, "attended": att, "missed": max(0, cond - att), "percentage": pct, "classes_needed_for_75": needed})
+                except Exception:
+                    subject_summary = []
                 subject_summary.append({
                     "subject": r["subject"],
                     "conducted": cond,
@@ -2174,18 +2201,33 @@ class StudentTimetableHandler(BaseAPIHandler):
             "WHERE course = ? AND year = ? AND division = ?",
             (student["course"], student["year"], student["division"]),
         )
-        with sqlite3.connect(db.DB_PATH) as conn:
-            conn.row_factory = sqlite3.Row
-            ses_rows = conn.execute(
-                "SELECT subject, DATE(start_time) AS ses_date FROM sessions WHERE course = ? AND year = ? AND division = ?",
-                (student["course"], student["year"], student["division"]),
-            ).fetchall()
-            hol_rows = conn.execute("SELECT holiday_date, title FROM holidays").fetchall()
-        conducted = [{"subject": r["subject"], "date": r["ses_date"]} for r in ses_rows if r["ses_date"]]
+        if db.is_supabase():
+            try:
+                ses_res = db._supabase.table("sessions").select("subject,start_time").eq("course", student["course"]).eq("year", student["year"]).eq("division", student["division"]).execute()
+                conducted = [{"subject": r["subject"], "date": str(r["start_time"] or "")[:10]} for r in (ses_res.data or []) if r.get("start_time")]
+                hol_res = db._supabase.table("holidays").select("holiday_date,title").execute()
+                holidays = hol_res.data or []
+            except Exception:
+                conducted = []
+                holidays = []
+        else:
+            try:
+                with sqlite3.connect(db.DB_PATH) as conn:
+                    conn.row_factory = sqlite3.Row
+                    ses_rows = conn.execute(
+                        "SELECT subject, DATE(start_time) AS ses_date FROM sessions WHERE course = ? AND year = ? AND division = ?",
+                        (student["course"], student["year"], student["division"]),
+                    ).fetchall()
+                    hol_rows = conn.execute("SELECT holiday_date, title FROM holidays").fetchall()
+                conducted = [{"subject": r["subject"], "date": r["ses_date"]} for r in ses_rows if r["ses_date"]]
+                holidays = [dict(h) for h in hol_rows]
+            except Exception:
+                conducted = []
+                holidays = []
         self.write_json({
             "entries": entries,
             "conducted_sessions": conducted,
-            "holidays": [dict(h) for h in hol_rows],
+            "holidays": holidays,
             "class_info": {"course": student["course"], "year": student["year"], "division": student["division"]},
         })
 
